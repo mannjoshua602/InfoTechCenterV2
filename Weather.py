@@ -110,7 +110,7 @@ class WeatherApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Weather")
-        self.geometry("800x480")
+        self.geometry("1100x660")
         self.resizable(False, False)
         self.configure(bg="#1e3a5f")
 
