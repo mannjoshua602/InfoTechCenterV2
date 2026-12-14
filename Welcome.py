@@ -7,7 +7,7 @@ def create_welcome_screen():
 
     root = tk.Tk()
     root.title("Car Welcome Screen")
-    root.geometry("800x480")
+    root.geometry("1100x660")
     root.configure(bg="#0a0a0a")
     root.resizable(False, False)
 
