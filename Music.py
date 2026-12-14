@@ -16,6 +16,8 @@ BG, FG, AMBER, GREEN = "#172b37", "#eef3f2", "#ffb547", "#1ed760"
 
 root = tk.Tk()
 root.title("Car Music Screen")
+root.geometry("1100x660")
+root.resizable(False, False)
 root.configure(bg=BG, padx=20, pady=20)
 freq, track, playing, connected = 99.1, 0, False, False
 mode, level, clock = "radio", 0.4, 0
