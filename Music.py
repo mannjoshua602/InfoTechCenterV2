@@ -1,11 +1,11 @@
-
 """
 Car Music Screen
 ----------------
 Radio + Instrumental Playlists
 Uses only built-in Python modules.
+Styled to match the car welcome screen (neon HUD look).
 
-Run: python car_music_screen.py
+Run: python Music.py
 
 Audio:
 Windows: winsound
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import tkinter as tk
+from tkinter import font as tkfont
 import wave
 
 try:
@@ -33,13 +34,22 @@ except ImportError:
 
 # ---------------- COLORS ----------------
 
-BG = "#172b37"
-FG = "#eef3f2"
-AMBER = "#ffb547"
-BLUE = "#45b9ed"
-PANEL = "#203a48"
-GREEN = "#58c99a"
-GREY = "#a9bcc5"
+BG = "#050a14"
+PANEL = "#08121f"
+PANEL_HOVER = "#0f3556"
+CYAN = "#00e5ff"
+GLOW = "#064a5c"
+AMBER = "#ffb300"
+AMBER_GLOW = "#4a3000"
+MAGENTA = "#ff2bd6"
+GREEN = "#00ff9c"
+TEXT = "#d8f6ff"
+DIM = "#5b7088"
+LINE = "#12486b"
+TRACK = "#0d2036"
+
+W, H = 1100, 640
+FONT = "Courier"  # replaced with the best available font once Tk is running
 
 
 # ---------------- RADIO STATIONS ----------------
@@ -85,6 +95,13 @@ PLAYLISTS = {
         ("Steady Motion", 404)
     ]
 }
+
+CATEGORIES = [
+    ("Relaxing Piano", "Calm and peaceful melodies"),
+    ("Cinematic", "Orchestral-style driving music"),
+    ("Electronic", "Synthwave and electronic sounds"),
+    ("Focus", "Soft background instrumentals"),
+]
 
 
 # ---------------- SOUND ENGINE ----------------
@@ -252,62 +269,140 @@ playlist_name = "Relaxing Piano"
 vol_job = None
 
 
+# ---------------- STYLE HELPERS ----------------
+
+def pick_font(widget):
+    available = set(tkfont.families(widget))
+    for name in ("Bahnschrift", "Consolas", "Menlo", "DejaVu Sans Mono", "Courier New"):
+        if name in available:
+            return name
+    return "Courier"
+
+
+def fnt(size, bold=False):
+    return (FONT, size, "bold" if bold else "normal")
+
+
+def spaced(text):
+    """'WELCOME ABOARD' -> 'W E L C O M E   A B O A R D'"""
+    return "   ".join(" ".join(word) for word in text.split())
+
+
+def lerp_color(c1, c2, t):
+    t = max(0.0, min(1.0, t))
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def box(cx, cy, r):
+    return cx - r, cy - r, cx + r, cy + r
+
+
+def draw_grid(cv, step=44, color="#0b1628"):
+    for x in range(0, W, step):
+        cv.create_line(x, 0, x, H, fill=color)
+    for y in range(0, H, step):
+        cv.create_line(0, y, W, y, fill=color)
+
+
+def corners(cv, margin=18, length=36, color=CYAN):
+    for sx, x in ((1, margin), (-1, W - margin)):
+        for sy, y in ((1, margin), (-1, H - margin)):
+            cv.create_line(x, y, x + sx * length, y, fill=color, width=2)
+            cv.create_line(x, y, x, y + sy * length, fill=color, width=2)
+
+
+def glow_text(cv, x, y, text, size, color, glow, bold=True, **options):
+    """Text with a soft neon glow. Returns all item ids (main text is last)."""
+    ids = []
+    for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+        ids.append(cv.create_text(x + dx, y + dy, text=text, fill=glow,
+                                  font=fnt(size, bold), **options))
+    ids.append(cv.create_text(x, y, text=text, fill=color,
+                              font=fnt(size, bold), **options))
+    return ids
+
+
+def set_glow_text(cv, ids, text):
+    for i in ids:
+        cv.itemconfig(i, text=text)
+
+
+def hud_panel(cv, x0, y0, x1, y1, title, cut=16):
+    """Chamfered glass-style panel with a title strip."""
+    cv.create_polygon(
+        x0 + cut, y0, x1, y0, x1, y1 - cut, x1 - cut, y1, x0, y1, x0, y0 + cut,
+        fill=PANEL, outline=LINE, width=2)
+    cv.create_text(x0 + 20, y0 + 20, text=spaced(title), anchor="w",
+                   fill=CYAN, font=fnt(10, True))
+    cv.create_line(x0 + 16, y0 + 38, x1 - 16, y0 + 38, fill=LINE)
+
+
+class HUDButton(tk.Canvas):
+    """A chamfered neon button with a hover glow and an optional 'selected' look."""
+
+    def __init__(self, parent, text, command, width=190, height=50,
+                 size=13, color=CYAN):
+        super().__init__(parent, width=width, height=height, bg=PANEL,
+                         highlightthickness=0, cursor="hand2")
+        self.command = command
+        self.color = color
+        self.active = False
+        self.hover = False
+        c, w, h = 12, width - 2, height - 2
+        self.shape = self.create_polygon(
+            c + 1, 1, w, 1, w, h - c, w - c, h, 1, h, 1, c + 1,
+            fill=PANEL, outline=color, width=2)
+        self.label = self.create_text(width / 2, height / 2, text=text,
+                                      fill=TEXT, font=fnt(size, True))
+        self.bind("<Enter>", self._enter)
+        self.bind("<Leave>", self._leave)
+        self.bind("<Button-1>", self._click)
+
+    def set_text(self, text):
+        self.itemconfig(self.label, text=text)
+
+    def set_active(self, active):
+        self.active = active
+        self._apply()
+
+    def _apply(self):
+        lit = self.hover or self.active
+        self.itemconfig(self.shape, fill=PANEL_HOVER if lit else PANEL,
+                        outline=TEXT if self.hover else self.color)
+        self.itemconfig(self.label, fill=self.color if self.active else TEXT)
+
+    def _enter(self, _event):
+        self.hover = True
+        self._apply()
+
+    def _leave(self, _event):
+        self.hover = False
+        self._apply()
+
+    def _click(self, _event):
+        self.command()
+
+
 # ---------------- MAIN WINDOW ----------------
 
 root = tk.Tk()
+FONT = pick_font(root)
 
 root.title("Car Music System")
 root.geometry("1100x660")
 root.resizable(False, False)
+root.configure(bg=BG)
 
-root.configure(
-    bg=BG,
-    padx=20,
-    pady=20
-)
+cv = tk.Canvas(root, width=W, height=H, bg=BG, highlightthickness=0)
+cv.pack(fill="both", expand=True)
 
 
-# ---------------- UI HELPERS ----------------
-
-def button(parent, text, command, color=BLUE):
-
-    b = tk.Button(
-        parent,
-        text=text,
-        command=command,
-        bg=PANEL,
-        fg=FG,
-        activebackground="#34576a",
-        activeforeground=color,
-        font=("Helvetica", 13, "bold"),
-        relief="flat",
-        padx=12,
-        pady=9,
-        cursor="hand2"
-    )
-
-    b.pack(
-        side="left",
-        expand=True,
-        fill="x",
-        padx=4
-    )
-
-    return b
-
-
-def label(parent, size, color=FG):
-
-    l = tk.Label(
-        parent,
-        bg=BG,
-        fg=color,
-        font=("Helvetica", size, "bold")
-    )
-
-    l.pack(pady=4)
-
-    return l
+def tag_new(tag, before):
+    """Give every canvas item created since `before` a tag (used to show/hide screens)."""
+    for item in set(cv.find_all()) - before:
+        cv.addtag_withtag(tag, item)
 
 
 # ---------------- MUSIC FUNCTIONS ----------------
@@ -354,6 +449,14 @@ def refresh(force=False):
 
 # ---------------- RADIO FUNCTIONS ----------------
 
+DX, DY = 865, 300  # center of the tuning dial
+
+
+def scale_x(f):
+    """Position of a frequency on the tuning strip."""
+    return 90 + (f - 87.5) / (108.0 - 87.5) * 510
+
+
 def tune(value):
 
     global freq
@@ -363,28 +466,36 @@ def tune(value):
         1
     )
 
-    freq_label.config(
-        text=f"{freq:.1f} FM"
+    known = freq in STATIONS
+
+    set_glow_text(cv, freq_ids, f"{freq:.1f} FM")
+
+    cv.itemconfig(
+        station_text,
+        text=STATIONS.get(freq, "No station - keep turning"),
+        fill=CYAN if known else AMBER
     )
 
-    station_label.config(
-        text=STATIONS.get(
-            freq,
-            "No station - keep turning"
-        )
+    cv.itemconfig(
+        signal_text,
+        text=spaced("SIGNAL LOCKED") if known else spaced("SEARCHING"),
+        fill=GREEN if known else DIM
     )
 
     a = math.radians(
         (freq - 97.75) * 36 - 90
     )
 
-    dial.coords(
+    cv.coords(
         pointer,
-        130,
-        130,
-        130 + 90 * math.cos(a),
-        130 + 90 * math.sin(a)
+        DX,
+        DY,
+        DX + 85 * math.cos(a),
+        DY + 85 * math.sin(a)
     )
+
+    x = scale_x(freq)
+    cv.coords(needle, x, 350, x, 400)
 
     refresh()
 
@@ -394,8 +505,8 @@ def drag(event):
     turn = (
         math.degrees(
             math.atan2(
-                event.y - 130,
-                event.x - 130
+                event.y - DY,
+                event.x - DX
             )
         ) + 90
     ) % 360
@@ -436,9 +547,10 @@ def draw_instrumental():
 
     songs = PLAYLISTS[playlist_name]
 
-    playlist_title.config(
-        text=playlist_name.upper()
-    )
+    set_glow_text(cv, playlist_ids, playlist_name.upper())
+
+    for name, button_ in category_buttons.items():
+        button_.set_active(name == playlist_name)
 
     track_list.delete(0, tk.END)
 
@@ -451,27 +563,30 @@ def draw_instrumental():
 
         name = songs[track][0]
 
-        song_label.config(text=name)
+        set_glow_text(cv, song_ids, name)
 
         if playing:
-            status_label.config(
-                text="NOW PLAYING  •  INSTRUMENTAL"
+            cv.itemconfig(
+                status_text,
+                text="NOW PLAYING  •  INSTRUMENTAL",
+                fill=GREEN
             )
         else:
-            status_label.config(
-                text="READY TO PLAY"
+            cv.itemconfig(
+                status_text,
+                text="READY TO PLAY",
+                fill=DIM
             )
 
         duration = current_duration()
 
-        time_label.config(
+        cv.itemconfig(
+            time_text,
             text=f"{int(seconds // 60):02}:{int(seconds % 60):02}"
             f" / {int(duration // 60):02}:{int(duration % 60):02}"
         )
 
-    play_btn.config(
-        text="Pause" if playing else "Play"
-    )
+    play_btn.set_text("PAUSE" if playing else "PLAY")
 
 
 def select_playlist(name):
@@ -534,16 +649,15 @@ def show(screen):
 
     global mode, playing
 
-    radio.pack_forget()
-    instrumental.pack_forget()
+    is_radio = screen == "radio"
 
-    screen.pack(
-        before=volume,
-        fill="both",
-        expand=True
-    )
+    cv.itemconfig("radio", state="normal" if is_radio else "hidden")
+    cv.itemconfig("inst", state="hidden" if is_radio else "normal")
 
-    if screen is radio:
+    tab_radio.set_active(is_radio)
+    tab_inst.set_active(not is_radio)
+
+    if is_radio:
 
         mode = "radio"
         playing = False
@@ -609,359 +723,271 @@ def set_volume(value):
 
 
 # =====================================================
-# TOP NAVIGATION
+# BACKGROUND + TOP NAVIGATION
 # =====================================================
 
-tabs = tk.Frame(root, bg=BG)
-tabs.pack(fill="x", pady=(0, 15))
+draw_grid(cv)
+corners(cv)
 
-button(
-    tabs,
-    "RADIO",
-    lambda: show(radio),
-    AMBER
-)
+cv.create_text(54, 55, text=spaced("CAR AUDIO"), anchor="w", fill=DIM, font=fnt(10, True))
 
-button(
-    tabs,
-    "INSTRUMENTAL MUSIC",
-    lambda: show(instrumental),
-    BLUE
-)
+tab_radio = HUDButton(cv, "RADIO", lambda: show("radio"),
+                      width=220, height=46, size=13, color=AMBER)
+cv.create_window(420, 55, window=tab_radio)
+
+tab_inst = HUDButton(cv, "INSTRUMENTAL MUSIC", lambda: show("instrumental"),
+                     width=300, height=46, size=13, color=CYAN)
+cv.create_window(700, 55, window=tab_inst)
 
 
 # =====================================================
 # RADIO SCREEN
 # =====================================================
 
-radio = tk.Frame(root, bg=BG)
+_before = set(cv.find_all())
 
-left = tk.Frame(radio, bg=BG)
-left.pack(
-    side="left",
-    expand=True,
-    fill="both",
-    padx=20
-)
+# ---------- Frequency display + tuning strip ----------
+hud_panel(cv, 50, 110, 640, 570, "FM RADIO")
 
-freq_label = tk.Label(
-    left,
-    bg=AMBER,
-    fg="#20160a",
-    font=("Helvetica", 72, "bold"),
-    pady=10
-)
+freq_ids = glow_text(cv, 345, 220, "", 64, AMBER, AMBER_GLOW)
+station_text = cv.create_text(345, 292, text="", fill=CYAN, font=fnt(18, True))
+signal_text = cv.create_text(345, 326, text="", fill=DIM, font=fnt(10, True))
 
-freq_label.pack(fill="x", pady=(20, 8))
+cv.create_line(90, 392, 600, 392, fill=LINE, width=2)
 
-station_label = label(left, 20)
+for mhz in range(88, 109):
+    x = scale_x(mhz)
+    major = mhz % 4 == 0
+    cv.create_line(x, 392, x, 392 - (16 if major else 8), fill=CYAN if major else LINE)
+    if major:
+        cv.create_text(x, 412, text=str(mhz), fill=DIM, font=fnt(9))
 
-presets = tk.Frame(left, bg=BG)
-presets.pack(fill="x", pady=10)
+for f in STATIONS:
+    x = scale_x(f)
+    cv.create_polygon(x - 5, 358, x + 5, 358, x, 370, fill=AMBER, outline="")
 
-for f in sorted(STATIONS):
+needle = cv.create_line(0, 350, 0, 400, fill=MAGENTA, width=3)
 
-    button(
-        presets,
-        f"{f:.1f}",
-        lambda f=f: tune(f),
-        AMBER
-    )
+# ---------- Presets ----------
+cv.create_text(74, 452, text=spaced("PRESETS"), anchor="w", fill=DIM, font=fnt(9, True))
 
+for k, f in enumerate(sorted(STATIONS)):
+    preset = HUDButton(cv, f"{f:.1f}", lambda f=f: tune(f),
+                       width=82, height=42, size=12, color=AMBER)
+    cv.create_window(115 + k * 92, 500, window=preset)
 
-right = tk.Frame(radio, bg=BG)
-right.pack(side="right", padx=20)
+# ---------- Tuning dial ----------
+hud_panel(cv, 680, 110, 1050, 570, "TUNER")
 
-dial = tk.Canvas(
-    right,
-    width=260,
-    height=260,
-    bg=BG,
-    highlightthickness=0,
-    cursor="hand2"
-)
+cv.create_oval(*box(DX, DY, 118), outline="#0f3050", width=2)
 
-dial.pack(pady=(10, 6))
+for i in range(36):
+    a = math.radians(i * 10)
+    cv.create_line(DX + 108 * math.cos(a), DY + 108 * math.sin(a),
+                   DX + 116 * math.cos(a), DY + 116 * math.sin(a),
+                   fill=CYAN if i % 3 == 0 else LINE)
 
-dial.create_oval(
-    20, 20, 240, 240,
-    fill="#2b4250",
-    outline="#8fa3ad",
-    width=8
-)
+dial_arcs = [
+    cv.create_arc(*box(DX, DY, 130), start=b, extent=60, style="arc",
+                  outline=AMBER, width=3)
+    for b in (0, 180)
+]
+dial_arc2 = cv.create_arc(*box(DX, DY, 130), start=90, extent=100, style="arc",
+                          outline=MAGENTA, width=2, dash=(3, 6))
 
-pointer = dial.create_line(
-    130, 130, 130, 40,
-    fill=AMBER,
-    width=8
-)
+cv.create_oval(*box(DX, DY, 100), fill="#0b1b2c", outline=CYAN, width=3, tags="dial")
+pointer = cv.create_line(DX, DY, DX, DY - 85, fill=AMBER, width=6,
+                         capstyle="round", tags="dial")
+cv.create_oval(*box(DX, DY, 10), fill=AMBER, outline="", tags="dial")
 
-dial.bind("<Button-1>", drag)
-dial.bind("<B1-Motion>", drag)
+cv.tag_bind("dial", "<Button-1>", drag)
+cv.tag_bind("dial", "<B1-Motion>", drag)
 
-seek_row = tk.Frame(right, bg=BG)
-seek_row.pack(fill="x")
+cv.create_text(DX, 452, text=spaced("DRAG TO TUNE"), fill=DIM, font=fnt(9))
 
-button(
-    seek_row,
-    "Seek Down",
-    lambda: seek(-1)
-)
+seek_down = HUDButton(cv, "SEEK DOWN", lambda: seek(-1),
+                      width=160, height=44, size=11)
+cv.create_window(775, 515, window=seek_down)
 
-button(
-    seek_row,
-    "Seek Up",
-    lambda: seek(1)
-)
+seek_up = HUDButton(cv, "SEEK UP", lambda: seek(1),
+                    width=160, height=44, size=11)
+cv.create_window(955, 515, window=seek_up)
+
+tag_new("radio", _before)
 
 
 # =====================================================
 # INSTRUMENTAL MUSIC SCREEN
 # =====================================================
 
-instrumental = tk.Frame(root, bg=BG)
+_before = set(cv.find_all())
 
-# LEFT SIDE - PLAYLIST CATEGORIES
+# ---------- Left side: playlist categories ----------
+hud_panel(cv, 50, 110, 350, 570, "MUSIC LIBRARY")
+cv.create_text(200, 168, text=spaced("PLAYLISTS"), fill=DIM, font=fnt(9, True))
 
-categories = tk.Frame(
-    instrumental,
-    bg=BG,
-    width=300
-)
+category_buttons = {}
 
-categories.pack(
-    side="left",
-    fill="y",
-    padx=(10, 20)
-)
+for k, (name, description) in enumerate(CATEGORIES):
 
-categories.pack_propagate(False)
+    y = 220 + k * 92
 
-tk.Label(
-    categories,
-    text="MUSIC LIBRARY",
-    font=("Helvetica", 19, "bold"),
-    fg=BLUE,
-    bg=BG
-).pack(pady=(15, 20))
+    cat_btn = HUDButton(cv, name.upper(), lambda n=name: select_playlist(n),
+                        width=250, height=44, size=12)
+    cv.create_window(200, y, window=cat_btn)
+    cv.create_text(200, y + 33, text=description, fill=DIM, font=fnt(9))
 
-tk.Label(
-    categories,
-    text="INSTRUMENTAL PLAYLISTS",
-    font=("Helvetica", 10, "bold"),
-    fg=GREY,
-    bg=BG
-).pack(pady=8)
+    category_buttons[name] = cat_btn
 
+# ---------- Right side: song player ----------
+hud_panel(cv, 390, 110, 1050, 570, "PLAYER")
 
-def category_button(name, description):
+playlist_ids = glow_text(cv, 720, 180, "RELAXING PIANO", 16, CYAN, GLOW)
+song_ids = glow_text(cv, 720, 218, "Morning Light", 22, TEXT, GLOW)
+status_text = cv.create_text(720, 250, text="READY TO PLAY", fill=DIM, font=fnt(10, True))
 
-    frame = tk.Frame(
-        categories,
-        bg=PANEL,
-        padx=10,
-        pady=8
-    )
+# Equalizer bars (animated while a song is playing)
+EQ_N = 28
+EQ_BASE = 328
+eq = []
 
-    frame.pack(
-        fill="x",
-        pady=6
-    )
-
-    tk.Button(
-        frame,
-        text=name,
-        command=lambda: select_playlist(name),
-        font=("Helvetica", 13, "bold"),
-        fg=BLUE,
-        bg=PANEL,
-        activebackground="#34576a",
-        activeforeground=FG,
-        relief="flat",
-        anchor="w"
-    ).pack(fill="x")
-
-    tk.Label(
-        frame,
-        text=description,
-        font=("Helvetica", 9),
-        fg=GREY,
-        bg=PANEL,
-        anchor="w"
-    ).pack(fill="x")
-
-
-category_button(
-    "Relaxing Piano",
-    "Calm and peaceful melodies"
-)
-
-category_button(
-    "Cinematic",
-    "Orchestral-style driving music"
-)
-
-category_button(
-    "Electronic",
-    "Synthwave and electronic sounds"
-)
-
-category_button(
-    "Focus",
-    "Soft background instrumentals"
-)
-
-
-# RIGHT SIDE - SONG PLAYER
-
-music_right = tk.Frame(
-    instrumental,
-    bg=PANEL
-)
-
-music_right.pack(
-    side="right",
-    expand=True,
-    fill="both",
-    padx=10
-)
-
-playlist_title = tk.Label(
-    music_right,
-    text="RELAXING PIANO",
-    font=("Helvetica", 20, "bold"),
-    fg=BLUE,
-    bg=PANEL
-)
-
-playlist_title.pack(pady=(20, 10))
-
-song_label = tk.Label(
-    music_right,
-    text="Morning Light",
-    font=("Helvetica", 18, "bold"),
-    fg=FG,
-    bg=PANEL
-)
-
-song_label.pack(pady=8)
-
-status_label = tk.Label(
-    music_right,
-    text="READY TO PLAY",
-    font=("Helvetica", 10, "bold"),
-    fg=GREEN,
-    bg=PANEL
-)
-
-status_label.pack(pady=5)
-
+for i in range(EQ_N):
+    x0 = 430 + i * 21
+    bar = cv.create_rectangle(x0, EQ_BASE - 2, x0 + 14, EQ_BASE,
+                              fill=lerp_color(CYAN, MAGENTA, i / (EQ_N - 1)), outline="")
+    eq.append([bar, 0.04])
 
 track_list = tk.Listbox(
-    music_right,
-    bg="#101f28",
-    fg=FG,
-    selectbackground="#285c77",
-    selectforeground=FG,
-    font=("Helvetica", 12),
+    cv,
+    bg="#06101c",
+    fg=TEXT,
+    selectbackground=PANEL_HOVER,
+    selectforeground=CYAN,
+    font=fnt(12),
     borderwidth=0,
-    highlightthickness=0,
+    highlightthickness=1,
+    highlightbackground=LINE,
+    highlightcolor=CYAN,
     activestyle="none"
 )
-
-track_list.pack(
-    fill="both",
-    expand=True,
-    padx=20,
-    pady=15
-)
+cv.create_window(720, 402, window=track_list, width=600, height=100)
 
 track_list.bind(
     "<<ListboxSelect>>",
     select_track
 )
 
+time_text = cv.create_text(720, 478, text="00:00 / 00:00", fill=DIM, font=fnt(11))
 
-time_label = tk.Label(
-    music_right,
-    text="00:00 / 00:00",
-    font=("Helvetica", 11),
-    fg=GREY,
-    bg=PANEL
-)
+# Playback controls
+prev_btn = HUDButton(cv, "PREVIOUS", lambda: skip(-1), width=150, height=46, size=12)
+cv.create_window(560, 527, window=prev_btn)
 
-time_label.pack(pady=5)
+play_btn = HUDButton(cv, "PLAY", toggle_play, width=170, height=50, size=14)
+cv.create_window(720, 527, window=play_btn)
 
+next_btn = HUDButton(cv, "NEXT", lambda: skip(1), width=150, height=46, size=12)
+cv.create_window(880, 527, window=next_btn)
 
-# PLAYBACK CONTROLS
-
-controls = tk.Frame(
-    music_right,
-    bg=PANEL
-)
-
-controls.pack(
-    fill="x",
-    padx=20,
-    pady=15
-)
-
-button(
-    controls,
-    "Previous",
-    lambda: skip(-1)
-)
-
-play_btn = button(
-    controls,
-    "Play",
-    toggle_play,
-    BLUE
-)
-
-button(
-    controls,
-    "Next",
-    lambda: skip(1)
-)
+tag_new("inst", _before)
 
 
-# ---------------- VOLUME ----------------
+# =====================================================
+# VOLUME (always visible)
+# =====================================================
 
-volume = tk.Scale(
-    root,
-    from_=0,
-    to=100,
-    orient="horizontal",
-    label="VOLUME",
-    length=900,
-    font=("Helvetica", 12),
-    bg=BG,
-    fg=FG,
-    highlightthickness=0,
-    troughcolor="#2b4250",
-    activebackground=BLUE,
-    command=set_volume
-)
+VOL_X0, VOL_X1, VOL_Y = 170, 930, 598
 
-volume.set(40)
+cv.create_text(54, VOL_Y, text=spaced("VOLUME"), anchor="w", fill=CYAN, font=fnt(10, True))
 
-volume.pack(
-    fill="x",
-    pady=(12, 0)
-)
+cv.create_rectangle(VOL_X0 - 10, VOL_Y - 13, VOL_X1 + 10, VOL_Y + 13,
+                    fill=PANEL, outline=LINE, width=2, tags="vol")
+cv.create_rectangle(VOL_X0, VOL_Y - 4, VOL_X1, VOL_Y + 4,
+                    fill=TRACK, outline="", tags="vol")
+vol_fill = cv.create_rectangle(VOL_X0, VOL_Y - 4, VOL_X0, VOL_Y + 4,
+                               fill=CYAN, outline="", tags="vol")
+vol_knob = cv.create_rectangle(0, VOL_Y - 11, 0, VOL_Y + 11,
+                               fill=TEXT, outline=CYAN, tags="vol")
+vol_text = cv.create_text(1040, VOL_Y, text="", anchor="e", fill=TEXT, font=fnt(12, True))
+
+
+def draw_volume(pct):
+
+    x = VOL_X0 + (VOL_X1 - VOL_X0) * pct / 100
+
+    cv.coords(vol_fill, VOL_X0, VOL_Y - 4, x, VOL_Y + 4)
+    cv.coords(vol_knob, x - 6, VOL_Y - 11, x + 6, VOL_Y + 11)
+    cv.itemconfig(vol_text, text=f"{int(round(pct))}%")
+
+
+def volume_drag(event):
+
+    pct = max(0, min(100, (event.x - VOL_X0) / (VOL_X1 - VOL_X0) * 100))
+
+    draw_volume(pct)
+    set_volume(pct)
+
+
+cv.tag_bind("vol", "<Button-1>", volume_drag)
+cv.tag_bind("vol", "<B1-Motion>", volume_drag)
+
+
+# =====================================================
+# ANIMATION
+# =====================================================
+
+anim = {"angle": 0.0, "t": 0}
+
+
+def animate():
+
+    if root.winfo_ismapped():
+
+        anim["angle"] = (anim["angle"] + 1.6) % 360
+        a = anim["angle"]
+
+        if mode == "radio":
+
+            for item, base in zip(dial_arcs, (0, 180)):
+                cv.itemconfig(item, start=(base - a) % 360)
+
+            cv.itemconfig(dial_arc2, start=(a * 0.6) % 360)
+
+        else:
+
+            anim["t"] += 1
+            t = anim["t"]
+
+            for i, bar in enumerate(eq):
+
+                if playing:
+                    target = 0.15 + 0.85 * abs(math.sin(t * 0.09 + i * 0.5)) \
+                        * (0.55 + 0.45 * random.random())
+                else:
+                    target = 0.04
+
+                bar[1] += (target - bar[1]) * 0.3
+
+                x0 = 430 + i * 21
+                cv.coords(bar[0], x0, EQ_BASE - (55 * bar[1] + 2), x0 + 14, EQ_BASE)
+
+    root.after(33, animate)
 
 
 # ---------------- START APP ----------------
+
+draw_volume(40)
+set_volume(40)
 
 tune(freq)
 
 draw_instrumental()
 
-show(radio)
+show("radio")
 
 tick()
 watch_player()
+animate()
 
 
 def close_app():
