@@ -296,7 +296,7 @@ class WeatherApp(tk.Tk):
         cv.create_text(800, 365, text=spaced("WIND"), anchor="w", fill=DIM, font=fnt(9))
         self.wind_label = cv.create_text(1030, 365, text="--", anchor="e",
                                          fill=TEXT, font=fnt(14, True))
-        cv.create_text(800, 440, text="0", anchor="w", fill=DIM, font=fnt(9))
+        cv.create_text(800, 440, text="0 mph", anchor="w", fill=DIM, font=fnt(9))
         cv.create_text(1030, 440, text="60 mph", anchor="e", fill=DIM, font=fnt(9))
 
         # Animated bars: name -> [fill item, x0, x1, y, shown, target]
